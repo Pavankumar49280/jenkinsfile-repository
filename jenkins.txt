@@ -1,0 +1,69 @@
+pipeline {
+    agent any
+    environment {
+         scannerHome = tool 'mysonar'
+    }
+    stages{
+        stage("code"){
+            steps {
+               git 'https://github.com/Pavankumar49280/ltibbhackathon.git' 
+            }
+        }
+        stage("CQA"){
+            steps{
+                withSonarQubeEnv("mysonar") {
+                sh "${scannerHome}/bin/sonar-scanner -Dsonar.projectKey=project"
+                }
+            }
+        }
+        stage("QualityGates"){
+            steps {
+                waitForQualityGate abortPipeline: false, credentialsId: 'sonar_secret'
+            }
+        }
+        stage("Images"){
+            steps{
+                sh '''
+                docker build -t dataimage database
+                docker build -t frontimage .
+                '''
+            }
+        }
+        stage("Scaning"){
+            steps{
+                sh '''
+                trivy image dataimage
+                trivy image frontimage
+                '''
+            }
+        }
+        stage("Tag"){
+            steps {
+                sh '''
+                docker tag dataimage kumar49/bloodydatabase:v1
+                docker tag frontimage kumar49/bloodyfrontend:v1
+                '''
+            }
+        }
+        stage("Push"){
+            steps{
+                script {
+                    withDockerRegistry(credentialsId: 'docker_secret') {
+                    sh '''
+                    docker push kumar49/bloodydatabase:v1
+                    docker push kumar49/bloodyfrontend:v1
+                    '''
+                    }
+                }
+            }
+        }
+        stage("Deploy"){
+            steps {
+                sh '''
+                docker run -d --name mysqldb -p 3306:3306 kumar49/bloodydatabase:v1
+                docker run -itd --name application -p 1122:80 --link mysqldb:sqlconnection kumar49/bloodyfrontend:v1
+                '''
+            }
+        }
+    }
+}
